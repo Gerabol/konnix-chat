@@ -47,3 +47,9 @@ export function upsertMessage(messages: Message[], messageToUpsert: Message): Me
   }
   return sortMessagesChronologically([...messages, messageToUpsert])
 }
+
+/** Mescla uma página anterior sem duplicar mensagens já abertas pela busca. */
+export function mergeOlderMessages(messages: Message[], older: Message[]): Message[] {
+  const existingIds = new Set(messages.map((message) => message.id))
+  return sortMessagesChronologically([...older.filter((message) => !existingIds.has(message.id)), ...messages])
+}

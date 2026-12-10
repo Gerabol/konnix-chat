@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { describe, it } from 'node:test'
 import type { Message } from '../api.ts'
-import { groupMessagesByDay, sortMessagesChronologically, upsertMessage } from './messageOrder.ts'
+import { groupMessagesByDay, mergeOlderMessages, sortMessagesChronologically, upsertMessage } from './messageOrder.ts'
 
 function createFakeMessage(id: string, createdAt: string, content = 'teste'): Message {
   return {
@@ -22,6 +22,15 @@ function fakeFormatDay(iso: string): string {
 }
 
 describe('messageOrder utils', () => {
+  it('mescla uma página com uma mensagem antiga aberta pela busca sem duplicá-la', () => {
+    const target = createFakeMessage('target', '2026-05-01T10:00:00Z', 'atualizada')
+    const duplicate = createFakeMessage('target', '2026-05-01T10:00:00Z', 'antiga')
+    const middle = createFakeMessage('middle', '2026-05-05T10:00:00Z')
+    const recent = createFakeMessage('recent', '2026-05-10T10:00:00Z')
+    const result = mergeOlderMessages([target, recent], [duplicate, middle])
+    assert.deepEqual(result.map((message) => message.id), ['target', 'middle', 'recent'])
+    assert.equal(result[0].content, 'atualizada')
+  })
   describe('sortMessagesChronologically', () => {
     it('ordena mensagens fora de ordem pelo timestamp createdAt', () => {
       const m1 = createFakeMessage('m1', '2026-05-10T10:00:00Z')

@@ -30,7 +30,7 @@ import { EmptyState } from './EmptyState'
 import { RoomView } from './RoomView'
 import { Sidebar } from './Sidebar'
 import { buildPrivateReplyQuote } from '../../utils/privateReply'
-import { upsertMessage } from '../../utils/messageOrder'
+import { mergeOlderMessages, upsertMessage } from '../../utils/messageOrder'
 
 export interface ChatViewProps {
   session: Session
@@ -432,7 +432,7 @@ export function ChatView({
       if (requestId !== roomLoadRequestRef.current || activeRoomIdRef.current !== roomId) {
         return false
       }
-      setMessages((prev) => [...res.messages, ...prev])
+      setMessages((prev) => mergeOlderMessages(prev, res.messages))
       setHasMore(res.hasMore)
       setNextBefore(res.nextBefore)
       return true

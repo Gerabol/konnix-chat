@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { FavoriteMessage } from '../../api'
+import type { FavoriteMessage, Message } from '../../api'
 import { formatFileDate } from './RoomFilesPanel'
 import { IconHeart, IconTrash, IconX } from '../icons'
 
@@ -21,7 +21,7 @@ export function RoomFavoritesPanel({
   onQueryChange: (value: string) => void
   onClose: () => void
   onRetry: () => void
-  onJumpToMessage: (messageId: string) => void
+  onJumpToMessage: (message: Message) => void
   onRemoveFavorite: (messageId: string) => void
 }) {
   const filtered = useMemo(() => {
@@ -93,13 +93,13 @@ export function RoomFavoritesPanel({
               <article
                 key={fav.favoriteId}
                 className="room-favorite-item"
-                onClick={() => onJumpToMessage(msg.id)}
+                onClick={() => onJumpToMessage(msg)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    onJumpToMessage(msg.id)
+                    onJumpToMessage(msg)
                   }
                 }}
               >

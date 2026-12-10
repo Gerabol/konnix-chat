@@ -53,6 +53,7 @@ import { RoomInfoCard, UserProfileCard } from './UserProfileCard'
 import { resolveQuotedOriginName } from '../../utils/privateReply'
 import { extractRoomMedia } from '../../utils/mediaCarousel'
 import { groupMessagesByDay } from '../../utils/messageOrder'
+import { shouldLoadPreviousOnScroll } from '../../utils/messageNavigation'
 
 const SEARCH_DEBOUNCE_MS = 400
 const DRAFT_SAVE_DEBOUNCE_MS = 400
@@ -278,6 +279,7 @@ export function RoomView({
   const [favoritesQuery, setFavoritesQuery] = useState('')
   const messageListRef = useRef<HTMLDivElement>(null)
   const pendingOlderScrollRef = useRef<{ oldScrollHeight: number; oldScrollTop: number } | null>(null)
+  const navigationTargetRef = useRef<string | null>(null)
   const scrollToBottomOnLoadRef = useRef(true)
   const forceScrollToBottomRef = useRef(false)
   const wasNearBottomRef = useRef(true)
@@ -542,6 +544,7 @@ export function RoomView({
     forceScrollToBottomRef.current = false
     wasNearBottomRef.current = true
     pendingOlderScrollRef.current = null
+    navigationTargetRef.current = null
     loadPreviousRequestRef.current += 1
     loadingPreviousRef.current = false
     setLoadingPrevious(false)
@@ -592,6 +595,13 @@ export function RoomView({
         setConversationReady(true)
         onInitialPositioned()
       }
+      return
+    }
+
+    if (navigationTargetRef.current) {
+      const target = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'))
+        .find((element) => element.dataset.messageId === navigationTargetRef.current)
+      target?.scrollIntoView({ behavior: 'instant', block: 'center' })
       return
     }
 
@@ -964,12 +974,16 @@ export function RoomView({
   }, [searchOpen])
 
   const jumpToMessage = useCallback((messageId: string) => {
-    const element = document.querySelector(`[data-message-id="${messageId}"]`)
+    const element = Array.from(messageListRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+      .find((item) => item.dataset.messageId === messageId)
     if (!element) {
       notify('A mensagem original não está carregada neste trecho')
       return
     }
-    element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    navigationTargetRef.current = messageId
+    pendingOlderScrollRef.current = null
+    wasNearBottomRef.current = false
+    element.scrollIntoView({ behavior: 'instant', block: 'center' })
     setHighlightedMessageId(messageId)
     window.setTimeout(() => setHighlightedMessageId(null), 2200)
   }, [notify])
@@ -1070,6 +1084,9 @@ export function RoomView({
   }, [executeSearch, searchQuery])
 
   const openSearchResult = (result: Message) => {
+    navigationTargetRef.current = result.id
+    pendingOlderScrollRef.current = null
+    wasNearBottomRef.current = false
     onSearchResult(result)
     setSearchOpen(false)
     setSearchResults([])
@@ -1102,6 +1119,9 @@ export function RoomView({
   const handleJumpToPinned = () => {
     if (!room.pinnedMessage) return
     const msg = room.pinnedMessage
+    navigationTargetRef.current = msg.id
+    pendingOlderScrollRef.current = null
+    wasNearBottomRef.current = false
     if (!messages.some((m) => m.id === msg.id)) {
       onSearchResult(msg)
     }
@@ -1930,6 +1950,10 @@ export function RoomView({
         className={`message-list ${conversationReady ? '' : 'message-list-initializing'}`}
         data-message-list
         ref={messageListRef}
+        onWheel={() => { navigationTargetRef.current = null }}
+        onTouchStart={() => { navigationTargetRef.current = null }}
+        onPointerDown={() => { navigationTargetRef.current = null }}
+        onKeyDown={() => { navigationTargetRef.current = null }}
         onScroll={(event) => {
           const container = event.currentTarget
           if (!conversationReady || scrollToBottomOnLoadRef.current) {
@@ -1941,8 +1965,8 @@ export function RoomView({
             scrollHeight: container.scrollHeight,
             clientHeight: container.clientHeight,
           })
-          wasNearBottomRef.current = nearBottom
-          if (container.scrollTop <= LOAD_PREVIOUS_SCROLL_THRESHOLD) {
+          wasNearBottomRef.current = !navigationTargetRef.current && nearBottom
+          if (shouldLoadPreviousOnScroll(navigationTargetRef.current, container.scrollTop, LOAD_PREVIOUS_SCROLL_THRESHOLD)) {
             void loadPrevious()
           }
         }}
@@ -2456,7 +2480,13 @@ export function RoomView({
           onQueryChange={setFavoritesQuery}
           onClose={() => setFavoritesOpen(false)}
           onRetry={() => void loadFavorites()}
-          onJumpToMessage={jumpToMessage}
+          onJumpToMessage={(message) => {
+            navigationTargetRef.current = message.id
+            pendingOlderScrollRef.current = null
+            wasNearBottomRef.current = false
+            onSearchResult(message)
+            requestAnimationFrame(() => requestAnimationFrame(() => jumpToMessage(message.id)))
+          }}
           onRemoveFavorite={handleRemoveFavoriteFromPanel}
         />
       )}
