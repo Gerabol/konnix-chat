@@ -12,6 +12,7 @@ import {
   classifyGrowth,
   isNearBottom,
   NEAR_BOTTOM_THRESHOLD_PX,
+  shouldShowScrollToBottom,
 } from '../../utils/messageScroll'
 import type { GrowthSource } from '../../utils/messageScroll'
 import type { DmPartner, PendingUploadItem, TypingUser } from '../../types'
@@ -290,6 +291,7 @@ export function RoomView({
   const [audioMode, setAudioMode] = useState(false)
   const [recordingSeconds, setRecordingSeconds] = useState(0)
   const [conversationReady, setConversationReady] = useState(false)
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
   const [dragDepth, setDragDepth] = useState(0)
   const isDragActive = dragDepth > 0
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -549,6 +551,7 @@ export function RoomView({
     loadingPreviousRef.current = false
     setLoadingPrevious(false)
     setConversationReady(false)
+    setShowScrollToBottom(false)
   }, [room.id])
 
   useEffect(() => {
@@ -1965,6 +1968,7 @@ export function RoomView({
             scrollHeight: container.scrollHeight,
             clientHeight: container.clientHeight,
           })
+          setShowScrollToBottom((visible) => shouldShowScrollToBottom(container, visible))
           wasNearBottomRef.current = !navigationTargetRef.current && nearBottom
           if (shouldLoadPreviousOnScroll(navigationTargetRef.current, container.scrollTop, LOAD_PREVIOUS_SCROLL_THRESHOLD)) {
             void loadPrevious()
@@ -2127,6 +2131,28 @@ export function RoomView({
           })}
         </div>
       </div>
+
+      {conversationReady && showScrollToBottom && (
+        <div className="scroll-to-bottom-anchor">
+          <button
+            type="button"
+            className="scroll-to-bottom-btn"
+            aria-label="Ir para a mensagem mais recente"
+            title="Ir para a mensagem mais recente"
+            onClick={() => {
+              navigationTargetRef.current = null
+              pendingOlderScrollRef.current = null
+              wasNearBottomRef.current = true
+              if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight
+              setShowScrollToBottom(false)
+            }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 4v16M5 13l7 7 7-7" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       {canWriteInRoom ? (
         <div className={`composer ${readOnlyAccount ? 'account-read-only' : ''}`} data-composer>

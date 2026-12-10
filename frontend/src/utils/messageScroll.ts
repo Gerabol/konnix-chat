@@ -14,6 +14,9 @@
 /** Distância, em px, considerada "colado no fim" da conversa. */
 export const NEAR_BOTTOM_THRESHOLD_PX = 120
 
+/** Distância mínima para oferecer o retorno rápido às mensagens recentes. */
+export const SHOW_SCROLL_TO_BOTTOM_THRESHOLD_PX = 400
+
 /** Raiz visual de uma mensagem na timeline. */
 export const MESSAGE_ROW_SELECTOR = '.message'
 
@@ -31,6 +34,12 @@ export function isNearBottom(
   threshold: number = NEAR_BOTTOM_THRESHOLD_PX,
 ): boolean {
   return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight < threshold
+}
+
+/** Evita que o botão pisque ao redor do limite de exibição. */
+export function shouldShowScrollToBottom(metrics: ScrollMetrics, visible: boolean): boolean {
+  const threshold = visible ? NEAR_BOTTOM_THRESHOLD_PX : SHOW_SCROLL_TO_BOTTOM_THRESHOLD_PX
+  return !isNearBottom(metrics, threshold)
 }
 
 /**

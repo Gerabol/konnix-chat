@@ -6,6 +6,7 @@ import {
   classifyGrowth,
   isInsideMessageRow,
   isNearBottom,
+  shouldShowScrollToBottom,
 } from './messageScroll.ts'
 
 class FakeElement {
@@ -24,6 +25,18 @@ function record(target: unknown, added = 0, removed = 0): MutationRecord {
 }
 
 describe('messageScroll utils', () => {
+  describe('botão para mensagens recentes', () => {
+    it('aparece apenas quando a lista está distante do fim', () => {
+      assert.equal(shouldShowScrollToBottom({ scrollTop: 499, scrollHeight: 1000, clientHeight: 100 }, false), true)
+      assert.equal(shouldShowScrollToBottom({ scrollTop: 501, scrollHeight: 1000, clientHeight: 100 }, false), false)
+    })
+
+    it('permanece visível até chegar perto da mensagem mais recente', () => {
+      assert.equal(shouldShowScrollToBottom({ scrollTop: 700, scrollHeight: 1000, clientHeight: 100 }, true), true)
+      assert.equal(shouldShowScrollToBottom({ scrollTop: 900, scrollHeight: 1000, clientHeight: 100 }, true), false)
+      assert.equal(shouldShowScrollToBottom({ scrollTop: 0, scrollHeight: 100, clientHeight: 200 }, false), false)
+    })
+  })
   describe('isNearBottom', () => {
     it('detecta a lista colada no fim', () => {
       assert.equal(isNearBottom({ scrollTop: 900, scrollHeight: 1000, clientHeight: 100 }), true)
