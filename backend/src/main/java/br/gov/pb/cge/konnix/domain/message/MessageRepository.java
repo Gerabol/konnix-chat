@@ -27,6 +27,18 @@ public interface MessageRepository extends JpaRepository<Message, UUID> {
     List<Message> findLatest(@Param("roomId") UUID roomId, Pageable pageable);
 
     @Query("""
+            select m from Message m where m.room.id = :roomId and m.deletedAt is null
+              and (m.createdAt < :date or (m.createdAt = :date and m.id < :id))
+            """)
+    List<Message> findOlder(@Param("roomId") UUID roomId, @Param("date") Instant date, @Param("id") UUID id, Pageable pageable);
+
+    @Query("""
+            select m from Message m where m.room.id = :roomId and m.deletedAt is null
+              and (m.createdAt > :date or (m.createdAt = :date and m.id > :id))
+            """)
+    List<Message> findNewer(@Param("roomId") UUID roomId, @Param("date") Instant date, @Param("id") UUID id, Pageable pageable);
+
+    @Query("""
             select m from Message m
             where m.room.id = :roomId
               and m.deletedAt is null

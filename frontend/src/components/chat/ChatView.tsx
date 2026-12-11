@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, formatUploadSize, wsUrl } from '../../api'
-import type { DirectoryUser, Message, MessageReaction, PresenceStatus, ReadReceipt, Room, Theme, User } from '../../api'
+import type { DirectoryUser, Message, MessageReaction, MessageCursor, PresenceStatus, ReadReceipt, Room, Theme, User } from '../../api'
 import { useOnline } from '../../hooks/useOnline'
 import { usePwaInstall } from '../../hooks/usePwaInstall'
 import { isTauri, notifyDesktop, updateAppBadge } from '../../platform'
@@ -30,7 +30,7 @@ import { EmptyState } from './EmptyState'
 import { RoomView } from './RoomView'
 import { Sidebar } from './Sidebar'
 import { buildPrivateReplyQuote } from '../../utils/privateReply'
-import { mergeOlderMessages, upsertMessage } from '../../utils/messageOrder'
+import { mergeOlderMessages } from '../../utils/messageOrder'
 
 export interface ChatViewProps {
   session: Session
@@ -55,7 +55,13 @@ export function ChatView({
   const [pendingDm, setPendingDm] = useState<DmPartner | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [hasMore, setHasMore] = useState(false)
-  const [nextBefore, setNextBefore] = useState<string | null>(null)
+  const [olderCursor, setOlderCursor] = useState<MessageCursor | null>(null)
+  const [newerCursor, setNewerCursor] = useState<MessageCursor | null>(null)
+  const [hasNewer, setHasNewer] = useState(false)
+  const hasNewerRef = useRef(false)
+  hasNewerRef.current = hasNewer
+  const pagingRef = useRef(false)
+  const incomingMessageVersionRef = useRef(0)
   const [readReceiptsEnabled, setReadReceiptsEnabled] = useState(true)
   const [transcriptionEnabled, setTranscriptionEnabled] = useState(true)
   const [toast, setToast] = useState<{ id: number; text: string; anchor: 'content' | 'modal' } | null>(null)
@@ -317,16 +323,20 @@ export function ChatView({
       window.history.pushState({ konnix: 'room' }, '')
       setMessages([])
       setHasMore(false)
-      setNextBefore(null)
+      setOlderCursor(null)
+      setNewerCursor(null)
+      setHasNewer(false)
       setSidebarOpen(false)
       setRooms((prev) => prev.map((room) => (room.id === roomId ? { ...room, unreadCount: 0, markedUnread: false, unreadMentionsCount: 0 } : room)))
       setLoadingRoom(true)
       try {
-        const res = await api.messages(roomId, 50)
+        const res = await api.messageWindow(roomId)
         if (requestId !== roomLoadRequestRef.current) return
         setMessages(res.messages)
-        setHasMore(res.hasMore)
-        setNextBefore(res.nextBefore)
+        setHasMore(res.hasOlder)
+        setOlderCursor(res.olderCursor)
+        setNewerCursor(res.newerCursor)
+        setHasNewer(res.hasNewer)
         setLoadingRoom(false)
         void api.markRoomRead(roomId).catch(() => undefined)
       } catch {
@@ -373,7 +383,9 @@ export function ChatView({
     setMessages([])
     setLoadingRoom(false)
     setHasMore(false)
-    setNextBefore(null)
+    setOlderCursor(null)
+      setNewerCursor(null)
+      setHasNewer(false)
     setPendingDm(null)
     setSidebarOpen(true)
   }, [])
@@ -421,28 +433,43 @@ export function ChatView({
     api.audioTranscriptionSetting().catch(() => undefined)
   }, [])
 
-  const loadMore = useCallback(async () => {
-    if (isInitializingConversationRef.current || !activeRoomId || !nextBefore) {
-      return false
-    }
+  const loadPage = useCallback(async (direction: 'older' | 'newer') => {
+    const cursor = direction === 'older' ? olderCursor : newerCursor
+    if (isInitializingConversationRef.current || !activeRoomId || !cursor || pagingRef.current) return false
     const roomId = activeRoomId
     const requestId = roomLoadRequestRef.current
+    pagingRef.current = true
+    const messageVersion = incomingMessageVersionRef.current
     try {
-      const res = await api.messages(roomId, 50, nextBefore)
-      if (requestId !== roomLoadRequestRef.current || activeRoomIdRef.current !== roomId) {
-        return false
-      }
-      setMessages((prev) => mergeOlderMessages(prev, res.messages))
-      setHasMore(res.hasMore)
-      setNextBefore(res.nextBefore)
+      const res = await api.messageWindow(roomId, { cursor, direction })
+      if (requestId !== roomLoadRequestRef.current || activeRoomIdRef.current !== roomId) return false
+      setMessages(prev => mergeOlderMessages(prev, res.messages))
+      if (direction === 'older') { setHasMore(res.hasOlder); if (res.olderCursor) setOlderCursor(res.olderCursor) }
+      else { setHasNewer(res.hasNewer || messageVersion !== incomingMessageVersionRef.current); if (res.newerCursor) setNewerCursor(res.newerCursor) }
       return true
     } catch {
-      if (requestId === roomLoadRequestRef.current && activeRoomIdRef.current === roomId) {
-        showToast('Falha ao carregar mais mensagens')
-      }
+      if (requestId === roomLoadRequestRef.current) showToast('Falha ao carregar mais mensagens')
+      return false
+    } finally { pagingRef.current = false }
+  }, [activeRoomId, olderCursor, newerCursor, showToast])
+  const loadMore = useCallback(() => loadPage('older'), [loadPage])
+  const loadNewer = useCallback(() => loadPage('newer'), [loadPage])
+
+  const loadLatest = useCallback(async () => {
+    if (!activeRoomId) return false
+    const requestId = ++roomLoadRequestRef.current
+    const messageVersion = incomingMessageVersionRef.current
+    try {
+      const res = await api.messageWindow(activeRoomId)
+      if (requestId !== roomLoadRequestRef.current) return false
+      setMessages(res.messages); setHasMore(res.hasOlder); setHasNewer(messageVersion !== incomingMessageVersionRef.current)
+      setOlderCursor(res.olderCursor); setNewerCursor(res.newerCursor)
+      return true
+    } catch {
+      if (requestId === roomLoadRequestRef.current) showToast('Falha ao carregar mensagens recentes')
       return false
     }
-  }, [activeRoomId, nextBefore, showToast])
+  }, [activeRoomId, showToast])
 
   useEffect(() => {
     if (!session.token) return
@@ -548,7 +575,8 @@ export function ChatView({
               return updated.sort((a, b) => roomActivityTime(b) - roomActivityTime(a))
             })
             if (msg.roomId === activeRoomIdRef.current) {
-              setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]))
+              incomingMessageVersionRef.current += 1
+              if (!hasNewerRef.current) setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]))
               if (isIncomingRelevant && isTabVisible) {
                 api.markRoomRead(msg.roomId).catch(() => undefined)
               }
@@ -727,7 +755,9 @@ export function ChatView({
                 setMessages([])
                 setLoadingRoom(false)
                 setHasMore(false)
-                setNextBefore(null)
+                setOlderCursor(null)
+      setNewerCursor(null)
+      setHasNewer(false)
               }
             }
           } else if (evt.type === 'room.pinned_message') {
@@ -858,11 +888,14 @@ export function ChatView({
           ),
         )
         void api.markRoomRead(activeRoom).catch(() => undefined)
-        void api.messages(activeRoom, 50).then((res) => {
-          if (activeRoomIdRef.current === activeRoom) {
+        const requestId = roomLoadRequestRef.current
+        void api.messageWindow(activeRoom).then((res) => {
+          if (activeRoomIdRef.current === activeRoom && requestId === roomLoadRequestRef.current && !hasNewerRef.current) {
             setMessages(res.messages)
-            setHasMore(res.hasMore)
-            setNextBefore(res.nextBefore)
+            setHasMore(res.hasOlder)
+            setOlderCursor(res.olderCursor)
+        setNewerCursor(res.newerCursor)
+        setHasNewer(res.hasNewer)
           }
         }).catch(() => undefined)
       }
@@ -1069,7 +1102,7 @@ export function ChatView({
       setRooms((prev) =>
         prev.map((room) => (room.id === item.roomId ? { ...room, lastActivityAt: created.createdAt } : room)),
       )
-      if (activeRoomIdRef.current === item.roomId) {
+      if (activeRoomIdRef.current === item.roomId && !hasNewerRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]))
       }
     } catch (err) {
@@ -1131,7 +1164,9 @@ export function ChatView({
         setRooms((previous) => (previous.some((item) => item.id === room.id) ? previous : [room, ...previous]))
         setMessages([])
         setHasMore(false)
-        setNextBefore(null)
+        setOlderCursor(null)
+      setNewerCursor(null)
+      setHasNewer(false)
         void api.markRoomRead(room.id).catch(() => undefined)
       } catch (err) {
         showToast(err instanceof ApiError ? err.message : 'Não foi possível iniciar a conversa')
@@ -1181,7 +1216,7 @@ export function ChatView({
       setRooms((prev) =>
         prev.map((room) => (room.id === roomId ? { ...room, lastActivityAt: created.createdAt } : room)),
       )
-      setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]))
+      if (!hasNewerRef.current) setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]))
       return true
     } catch (err) {
       if (!navigator.onLine) {
@@ -1232,7 +1267,9 @@ export function ChatView({
       window.history.pushState({ konnix: 'room' }, '')
       setMessages([])
       setHasMore(false)
-      setNextBefore(null)
+      setOlderCursor(null)
+      setNewerCursor(null)
+      setHasNewer(false)
       setSidebarOpen(false)
       setLoadingRoom(false)
       isInitializingConversationRef.current = false
@@ -1328,9 +1365,21 @@ export function ChatView({
     await openRoom(roomId)
   }
 
-  const addSearchResult = useCallback((result: Message) => {
-    setMessages((previous) => upsertMessage(previous, result))
-  }, [])
+  const addSearchResult = useCallback(async (messageId: string) => {
+    if (!activeRoomId) return false
+    const requestId = ++roomLoadRequestRef.current
+    const messageVersion = incomingMessageVersionRef.current
+    try {
+      const res = await api.messageWindow(activeRoomId, { targetId: messageId })
+      if (requestId !== roomLoadRequestRef.current || activeRoomIdRef.current !== activeRoomId) return false
+      setMessages(res.messages); setHasMore(res.hasOlder); setHasNewer(res.hasNewer || messageVersion !== incomingMessageVersionRef.current)
+      setOlderCursor(res.olderCursor); setNewerCursor(res.newerCursor)
+      return true
+    } catch {
+      if (requestId === roomLoadRequestRef.current) showToast('Mensagem indisponível ou falha ao carregar histórico')
+      return false
+    }
+  }, [activeRoomId, showToast])
 
   const handleMarkRoomUnread = useCallback(
     async (roomId: string) => {
@@ -1484,6 +1533,9 @@ export function ChatView({
               forceScrollRequest={forceScrollRequest}
               hasMore={hasMore}
               loadMore={loadMore}
+              hasNewer={hasNewer}
+              loadNewer={loadNewer}
+              loadLatest={loadLatest}
               composing={composing}
               online={online}
               me={me}
@@ -1510,7 +1562,7 @@ export function ChatView({
               readReceiptsEnabled={readReceiptsEnabled}
                   transcriptionEnabled={transcriptionEnabled}
               onSearchResult={addSearchResult}
-              onPollUpdated={addSearchResult}
+              onPollUpdated={(updated) => setMessages(current => current.map(item => item.id === updated.id ? updated : item))}
               onRoomUpdated={(updated) =>
                 setRooms((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
               }

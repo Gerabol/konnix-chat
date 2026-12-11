@@ -134,6 +134,9 @@ export type ReadReceipt = {
 
 export type ReadReceiptEvent = ReadReceipt & { messageId: string; roomId: string }
 
+export type MessageCursor = { date: string; id: string }
+export type MessageWindow = { messages: Message[]; hasOlder: boolean; hasNewer: boolean; olderCursor: MessageCursor | null; newerCursor: MessageCursor | null }
+
 export type MessageHistory = {
   messages: Message[]
   hasMore: boolean
@@ -690,6 +693,13 @@ export const api = {
     const q = new URLSearchParams({ limit: String(limit) })
     if (before) q.set('before', before)
     return request<MessageHistory>(`/api/v1/rooms/${roomId}/messages?${q}`)
+  },
+  messageWindow(roomId: string, options: { targetId?: string; cursor?: MessageCursor; direction?: 'older' | 'newer' } = {}) {
+    const q = new URLSearchParams()
+    if (options.targetId) q.set('targetId', options.targetId)
+    if (options.cursor) { q.set('date', options.cursor.date); q.set('cursorId', options.cursor.id) }
+    if (options.direction) q.set('direction', options.direction)
+    return request<MessageWindow>(`/api/v1/rooms/${roomId}/messages/window?${q}`)
   },
   searchMessages(roomId: string, query: string) {
     return request<Message[]>(`/api/v1/rooms/${roomId}/messages/search?q=${encodeURIComponent(query)}`)

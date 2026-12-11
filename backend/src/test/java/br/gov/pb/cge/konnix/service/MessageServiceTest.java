@@ -115,6 +115,53 @@ class MessageServiceTest {
     }
 
     @Test
+    void windowRejectsNonMembersBeforeLookingUpTarget() {
+        UUID roomId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Room room = new Room(); room.setId(roomId);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        AuthenticatedUser actor = new AuthenticatedUser(userId, "user", "User", Set.of("USER"));
+        assertThatThrownBy(() -> messageService.window(roomId, targetId, null, null, null, actor))
+                .isInstanceOf(ApiException.class);
+        verify(messageRepository, never()).findById(targetId);
+    }
+
+    @Test
+    void windowRejectsDeletedAndOtherRoomTargets() {
+        UUID roomId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        Room room = new Room(); room.setId(roomId);
+        Room other = new Room(); other.setId(UUID.randomUUID());
+        Message target = new Message(); target.setId(targetId); target.setRoom(other);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        when(roomMemberRepository.existsByRoomIdAndUserId(roomId, userId)).thenReturn(true);
+        when(messageRepository.findById(targetId)).thenReturn(Optional.of(target));
+        AuthenticatedUser actor = new AuthenticatedUser(userId, "user", "User", Set.of("USER"));
+        assertThatThrownBy(() -> messageService.window(roomId, targetId, null, null, null, actor))
+                .isInstanceOf(ApiException.class);
+        target.setRoom(room); target.setDeletedAt(Instant.now());
+        assertThatThrownBy(() -> messageService.window(roomId, targetId, null, null, null, actor))
+                .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void emptyLatestWindowHasNoCursors() {
+        UUID roomId = UUID.randomUUID(); UUID userId = UUID.randomUUID();
+        Room room = new Room(); room.setId(roomId);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        when(roomMemberRepository.existsByRoomIdAndUserId(roomId, userId)).thenReturn(true);
+        var actor = new AuthenticatedUser(userId, "user", "User", Set.of("USER"));
+        var result = messageService.window(roomId, null, null, null, null, actor);
+        assertThat(result.messages()).isEmpty();
+        assertThat(result.hasOlder()).isFalse();
+        assertThat(result.hasNewer()).isFalse();
+        assertThat(result.olderCursor()).isNull();
+        assertThat(result.newerCursor()).isNull();
+    }
+
+    @Test
     void responsesForMessagesEmptyReturnsEmptyMap() {
         Map<UUID, MessageResponse> result = messageService.responsesForMessages(List.of(), UUID.randomUUID());
         assertThat(result).isEmpty();

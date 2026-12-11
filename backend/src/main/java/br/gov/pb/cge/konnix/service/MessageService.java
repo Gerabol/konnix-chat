@@ -3,6 +3,7 @@ package br.gov.pb.cge.konnix.service;
 import br.gov.pb.cge.konnix.api.exception.ApiExceptions;
 import br.gov.pb.cge.konnix.api.message.dto.CreateMessageRequest;
 import br.gov.pb.cge.konnix.api.message.dto.MessageHistoryResponse;
+import br.gov.pb.cge.konnix.api.message.dto.MessageWindowResponse;
 import br.gov.pb.cge.konnix.api.message.dto.MessageResponse;
 import br.gov.pb.cge.konnix.api.message.dto.ReadReceiptResponse;
 import br.gov.pb.cge.konnix.api.message.dto.UpdateMessageRequest;
@@ -353,6 +354,52 @@ public class MessageService {
         List<MessageResponse> messages = toResponses(selected, actor.id());
         Instant nextBefore = messages.isEmpty() ? null : messages.get(0).createdAt();
         return new MessageHistoryResponse(messages, hasMore, nextBefore);
+    }
+
+    @Transactional(readOnly = true)
+    public MessageWindowResponse window(UUID roomId, UUID targetId, Instant date, UUID cursorId,
+                                        String direction, AuthenticatedUser actor) {
+        Room room = roomOrThrow(roomId);
+        requireMember(room, actor);
+        List<Message> selected = new ArrayList<>();
+        boolean older = false;
+        boolean newer = false;
+        if (targetId != null) {
+            Message target = messageOrThrow(targetId);
+            if (!target.getRoom().getId().equals(roomId) || target.getDeletedAt() != null) {
+                throw ApiExceptions.notFound("message/" + targetId);
+            }
+            List<Message> before = messageRepository.findOlder(roomId, target.getCreatedAt(), targetId,
+                    PageRequest.of(0, 26, Sort.by(Sort.Direction.DESC, "createdAt", "id")));
+            List<Message> after = messageRepository.findNewer(roomId, target.getCreatedAt(), targetId,
+                    PageRequest.of(0, 26, Sort.by(Sort.Direction.ASC, "createdAt", "id")));
+            older = before.size() > 25;
+            newer = after.size() > 25;
+            selected.addAll(before.subList(0, Math.min(25, before.size())));
+            Collections.reverse(selected);
+            selected.add(target);
+            selected.addAll(after.subList(0, Math.min(25, after.size())));
+        } else {
+            boolean forward = "newer".equals(direction);
+            if ((date == null) != (cursorId == null) || (direction != null && !direction.equals("older") && !forward)
+                    || (direction != null && date == null) || (date != null && direction == null)) {
+                throw new br.gov.pb.cge.konnix.api.exception.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Cursor inválido");
+            }
+            Pageable page = PageRequest.of(0, 51, Sort.by(forward ? Sort.Direction.ASC : Sort.Direction.DESC, "createdAt", "id"));
+            List<Message> found = date == null ? messageRepository.findLatest(roomId, page)
+                    : forward ? messageRepository.findNewer(roomId, date, cursorId, page)
+                    : messageRepository.findOlder(roomId, date, cursorId, page);
+            boolean more = found.size() > 50;
+            selected.addAll(found.subList(0, Math.min(50, found.size())));
+            if (!forward) Collections.reverse(selected);
+            older = forward ? true : more;
+            newer = forward && more;
+        }
+        var first = selected.isEmpty() ? null : selected.get(0);
+        var last = selected.isEmpty() ? null : selected.get(selected.size() - 1);
+        return new MessageWindowResponse(toResponses(selected, actor.id()), older, newer,
+                first == null ? null : new MessageWindowResponse.Cursor(first.getCreatedAt(), first.getId()),
+                last == null ? null : new MessageWindowResponse.Cursor(last.getCreatedAt(), last.getId()));
     }
 
     @Transactional(readOnly = true)

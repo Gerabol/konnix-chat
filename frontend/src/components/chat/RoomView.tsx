@@ -96,6 +96,9 @@ export interface RoomViewProps {
   forceScrollRequest: number
   hasMore: boolean
   loadMore: () => Promise<boolean>
+  hasNewer: boolean
+  loadNewer: () => Promise<boolean>
+  loadLatest: () => Promise<boolean>
   composing: boolean
   online: boolean
   me: User
@@ -113,7 +116,7 @@ export interface RoomViewProps {
   notify: (text: string, anchor?: 'content' | 'modal') => void
   readReceiptsEnabled: boolean
   transcriptionEnabled: boolean
-  onSearchResult: (message: Message) => void
+  onSearchResult: (messageId: string) => Promise<boolean>
   onPollUpdated: (message: Message) => void
   onRoomUpdated: (room: Room) => void
   onOpenRoom: (roomId: string) => void
@@ -138,6 +141,9 @@ export function RoomView({
   forceScrollRequest,
   hasMore,
   loadMore,
+  hasNewer,
+  loadNewer,
+  loadLatest,
   composing,
   online,
   me,
@@ -281,6 +287,7 @@ export function RoomView({
   const messageListRef = useRef<HTMLDivElement>(null)
   const pendingOlderScrollRef = useRef<{ oldScrollHeight: number; oldScrollTop: number } | null>(null)
   const navigationTargetRef = useRef<string | null>(null)
+  const touchStartYRef = useRef<number | null>(null)
   const scrollToBottomOnLoadRef = useRef(true)
   const forceScrollToBottomRef = useRef(false)
   const wasNearBottomRef = useRef(true)
@@ -976,20 +983,20 @@ export function RoomView({
     if (searchOpen) requestAnimationFrame(() => searchInputRef.current?.focus())
   }, [searchOpen])
 
-  const jumpToMessage = useCallback((messageId: string) => {
+  const jumpToMessage = useCallback(async (messageId: string) => {
+    if (!await onSearchResult(messageId)) return
+    navigationTargetRef.current = messageId
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     const element = Array.from(messageListRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
       .find((item) => item.dataset.messageId === messageId)
-    if (!element) {
-      notify('A mensagem original não está carregada neste trecho')
-      return
-    }
+    if (!element) return
     navigationTargetRef.current = messageId
     pendingOlderScrollRef.current = null
     wasNearBottomRef.current = false
     element.scrollIntoView({ behavior: 'instant', block: 'center' })
     setHighlightedMessageId(messageId)
     window.setTimeout(() => setHighlightedMessageId(null), 2200)
-  }, [notify])
+  }, [onSearchResult])
 
   useEffect(() => {
     if (!initialTargetMessageId || !conversationReady) return
@@ -1087,10 +1094,8 @@ export function RoomView({
   }, [executeSearch, searchQuery])
 
   const openSearchResult = (result: Message) => {
-    navigationTargetRef.current = result.id
     pendingOlderScrollRef.current = null
     wasNearBottomRef.current = false
-    onSearchResult(result)
     setSearchOpen(false)
     setSearchResults([])
     setSearchedQuery(null)
@@ -1122,12 +1127,8 @@ export function RoomView({
   const handleJumpToPinned = () => {
     if (!room.pinnedMessage) return
     const msg = room.pinnedMessage
-    navigationTargetRef.current = msg.id
     pendingOlderScrollRef.current = null
     wasNearBottomRef.current = false
-    if (!messages.some((m) => m.id === msg.id)) {
-      onSearchResult(msg)
-    }
     requestAnimationFrame(() => requestAnimationFrame(() => jumpToMessage(msg.id)))
   }
 
@@ -1953,8 +1954,15 @@ export function RoomView({
         className={`message-list ${conversationReady ? '' : 'message-list-initializing'}`}
         data-message-list
         ref={messageListRef}
-        onWheel={() => { navigationTargetRef.current = null }}
-        onTouchStart={() => { navigationTargetRef.current = null }}
+        onWheel={(event) => {
+          navigationTargetRef.current = null
+          if (event.deltaY < 0 && event.currentTarget.scrollTop <= LOAD_PREVIOUS_SCROLL_THRESHOLD) void loadPrevious()
+        }}
+        onTouchStart={(event) => { navigationTargetRef.current = null; touchStartYRef.current = event.touches[0]?.clientY ?? null }}
+        onTouchMove={(event) => {
+          const y = event.touches[0]?.clientY
+          if (y !== undefined && touchStartYRef.current !== null && y > touchStartYRef.current && event.currentTarget.scrollTop <= LOAD_PREVIOUS_SCROLL_THRESHOLD) void loadPrevious()
+        }}
         onPointerDown={() => { navigationTargetRef.current = null }}
         onKeyDown={() => { navigationTargetRef.current = null }}
         onScroll={(event) => {
@@ -1968,8 +1976,9 @@ export function RoomView({
             scrollHeight: container.scrollHeight,
             clientHeight: container.clientHeight,
           })
-          setShowScrollToBottom((visible) => shouldShowScrollToBottom(container, visible))
-          wasNearBottomRef.current = !navigationTargetRef.current && nearBottom
+          setShowScrollToBottom((visible) => hasNewer || shouldShowScrollToBottom(container, visible))
+          if (hasNewer && nearBottom && !navigationTargetRef.current) { wasNearBottomRef.current = false; void loadNewer() }
+          wasNearBottomRef.current = !hasNewer && !navigationTargetRef.current && nearBottom
           if (shouldLoadPreviousOnScroll(navigationTargetRef.current, container.scrollTop, LOAD_PREVIOUS_SCROLL_THRESHOLD)) {
             void loadPrevious()
           }
@@ -2132,7 +2141,7 @@ export function RoomView({
         </div>
       </div>
 
-      {conversationReady && showScrollToBottom && (
+      {conversationReady && (showScrollToBottom || hasNewer) && (
         <div className="scroll-to-bottom-anchor">
           <button
             type="button"
@@ -2143,7 +2152,9 @@ export function RoomView({
               navigationTargetRef.current = null
               pendingOlderScrollRef.current = null
               wasNearBottomRef.current = true
-              if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight
+              if (hasNewer) {
+                void loadLatest().then((loaded) => { if (loaded) { forceScrollToBottomRef.current = true; requestAnimationFrame(() => { if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight }) } })
+              } else if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight
               setShowScrollToBottom(false)
             }}
           >
@@ -2507,10 +2518,8 @@ export function RoomView({
           onClose={() => setFavoritesOpen(false)}
           onRetry={() => void loadFavorites()}
           onJumpToMessage={(message) => {
-            navigationTargetRef.current = message.id
             pendingOlderScrollRef.current = null
             wasNearBottomRef.current = false
-            onSearchResult(message)
             requestAnimationFrame(() => requestAnimationFrame(() => jumpToMessage(message.id)))
           }}
           onRemoveFavorite={handleRemoveFavoriteFromPanel}

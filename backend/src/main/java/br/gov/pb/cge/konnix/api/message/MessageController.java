@@ -3,6 +3,7 @@ package br.gov.pb.cge.konnix.api.message;
 import br.gov.pb.cge.konnix.api.common.ApiResponse;
 import br.gov.pb.cge.konnix.api.message.dto.CreateMessageRequest;
 import br.gov.pb.cge.konnix.api.message.dto.MessageHistoryResponse;
+import br.gov.pb.cge.konnix.api.message.dto.MessageWindowResponse;
 import br.gov.pb.cge.konnix.api.message.dto.MessageResponse;
 import br.gov.pb.cge.konnix.api.message.dto.UpdateMessageRequest;
 import br.gov.pb.cge.konnix.security.AuthenticatedUser;
@@ -44,6 +45,15 @@ public class MessageController {
                                                        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant before,
                                                        Authentication authentication) {
         return ApiResponse.ok(messageService.history(roomId, limit, before, principal(authentication)));
+    }
+
+    @GetMapping("/api/v1/rooms/{roomId}/messages/window")
+    public ApiResponse<MessageWindowResponse> window(@PathVariable UUID roomId,
+            @RequestParam(required = false) UUID targetId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant date,
+            @RequestParam(required = false) UUID cursorId, @RequestParam(required = false) String direction,
+            Authentication authentication) {
+        return ApiResponse.ok(messageService.window(roomId, targetId, date, cursorId, direction, principal(authentication)));
     }
 
     @PostMapping("/api/v1/rooms/{roomId}/messages")

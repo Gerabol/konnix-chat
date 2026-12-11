@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -57,6 +58,9 @@ class ChatCoreIntegrationTest {
     @Autowired
     private RoomRepository roomRepository;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     private static final String PASSWORD = "senha-forte-123";
 
     private String adminToken;
@@ -64,6 +68,35 @@ class ChatCoreIntegrationTest {
     @BeforeEach
     void setup() {
         adminToken = login("admin", "admin-senha-123");
+    }
+
+    @Test
+    void janelaPaginarComMesmoTimestamp() throws Exception {
+        String roomId = createRoom(adminToken, "janela-historico", "CHANNEL");
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(post("/api/v1/rooms/{id}/messages", roomId)
+                    .header("Authorization", "Bearer " + adminToken)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"teste\"}"))
+                    .andExpect(status().isOk());
+        }
+        jdbcTemplate.update("update messages set created_at = ? where room_id = ?",
+                java.sql.Timestamp.from(java.time.Instant.parse("2025-01-01T00:00:00Z")), UUID.fromString(roomId));
+        var ids = jdbcTemplate.queryForList("select id from messages where room_id = ? order by id", UUID.class, UUID.fromString(roomId));
+        mockMvc.perform(get("/api/v1/rooms/{id}/messages/window", roomId)
+                        .param("targetId", ids.get(1).toString()).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.messages.length()").value(3))
+                .andExpect(jsonPath("$.data.messages[0].id").value(ids.get(0).toString()))
+                .andExpect(jsonPath("$.data.messages[2].id").value(ids.get(2).toString()));
+        mockMvc.perform(get("/api/v1/rooms/{id}/messages/window", roomId)
+                        .param("direction", "older").param("date", "2025-01-01T00:00:00Z")
+                        .param("cursorId", ids.get(1).toString()).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.messages.length()").value(1))
+                .andExpect(jsonPath("$.data.messages[0].id").value(ids.get(0).toString()));
+        mockMvc.perform(get("/api/v1/rooms/{id}/messages/window", roomId)
+                        .param("direction", "newer").param("date", "2025-01-01T00:00:00Z")
+                        .param("cursorId", ids.get(1).toString()).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.messages.length()").value(1))
+                .andExpect(jsonPath("$.data.messages[0].id").value(ids.get(2).toString()));
     }
 
     @Test
