@@ -245,7 +245,8 @@ export function RoomView({
   const [editingMessage, setEditingMessage] = useState<Message | null>(null)
   const [readMessageId, setReadMessageId] = useState<string | null>(null)
   const [quotedMessage, setQuotedMessage] = useState<Message | null>(null)
-  const [forwardMessage, setForwardMessage] = useState<Message | null>(null)
+  const [selectedForwardIds, setSelectedForwardIds] = useState<Set<string>>(() => new Set())
+  const [forwardBatch, setForwardBatch] = useState<Message[] | null>(null)
   const [respondMessage, setRespondMessage] = useState<Message | null>(null)
   const [pinnedActionId, setPinnedActionId] = useState<string | null>(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
@@ -752,7 +753,8 @@ export function RoomView({
     setEditingMessage(null)
     setComposerExpanded(false)
     setQuotedMessage(initialQuotedMessage ?? null)
-    setForwardMessage(null)
+    setSelectedForwardIds(new Set())
+    setForwardBatch(null)
     setPinnedActionId(null)
     setHighlightedMessageId(null)
     setSearchOpen(false)
@@ -1136,6 +1138,13 @@ export function RoomView({
     return groupMessagesByDay(messages, formatDay)
   }, [messages])
 
+  const selectedForwardMessages = useMemo(() => {
+    if (readOnlyAccount || selectedForwardIds.size === 0) return []
+    return grouped.flatMap(({ items }) => items.filter((message) =>
+      selectedForwardIds.has(message.id) && !message.deletedAt && message.messageType !== 'SYSTEM',
+    ))
+  }, [grouped, selectedForwardIds, readOnlyAccount])
+
   const hasDragFiles = (e: ReactDragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
   const handleDragEnter = (e: ReactDragEvent) => {
@@ -1408,7 +1417,16 @@ export function RoomView({
   }, [])
 
   const handleForward = useCallback((m: Message) => {
-    setForwardMessage(m)
+    setSelectedForwardIds((ids) => ids.has(m.id) ? ids : new Set(ids).add(m.id))
+  }, [])
+
+  const toggleForward = useCallback((message: Message) => {
+    setSelectedForwardIds((ids) => {
+      const next = new Set(ids)
+      if (next.has(message.id)) next.delete(message.id)
+      else next.add(message.id)
+      return next
+    })
   }, [])
 
   const handleCopyMessage = useCallback(
@@ -1950,6 +1968,20 @@ export function RoomView({
         </div>
       )}
 
+      {selectedForwardMessages.length > 0 && (
+        <div className="forward-selection-bar" role="group" aria-label="Seleção para encaminhar">
+          <strong role="status">
+            {selectedForwardMessages.length === 1 ? '1 mensagem selecionada' : `${selectedForwardMessages.length} mensagens selecionadas`}
+          </strong>
+          <button type="button" className="btn-primary" onClick={() => setForwardBatch(selectedForwardMessages)}>
+            Encaminhar
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => setSelectedForwardIds(new Set())}>
+            Cancelar
+          </button>
+        </div>
+      )}
+
       <div
         className={`message-list ${conversationReady ? '' : 'message-list-initializing'}`}
         data-message-list
@@ -2018,6 +2050,9 @@ export function RoomView({
                   onShowProfile={showProfile}
                   onQuote={handleQuote}
                   onCopy={handleCopyMessage}
+                  selectionMode={!readOnlyAccount && selectedForwardIds.size > 0}
+                  forwardSelected={selectedForwardIds.has(m.id)}
+                  onToggleForward={toggleForward}
                   onForward={handleForward}
                   onRespond={canRespondToReport ? handleRespond : undefined}
                   onReaction={handleReactionMessage}
@@ -2585,13 +2620,16 @@ export function RoomView({
           onClose={() => setRoomInfoOpen(false)}
         />
       )}
-      {forwardMessage && (
+      {forwardBatch && (
         <ForwardMessageModal
-          message={forwardMessage}
+          messages={forwardBatch}
           rooms={rooms}
           avatarVersions={avatarVersions}
           currentUserId={me.id}
-          onClose={() => setForwardMessage(null)}
+          onClose={(remaining) => {
+            if (remaining) setSelectedForwardIds(new Set(remaining.map((message) => message.id)))
+            setForwardBatch(null)
+          }}
           notify={modalNotify}
         />
       )}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { EmojiSelection } from '../../types'
-import { IconCopy, IconDotsVertical, IconEye, IconHeart, IconPin, IconReplyPrivate, IconTrash } from '../icons'
+import { IconCheckSquare, IconCopy, IconDotsVertical, IconEye, IconHeart, IconPin, IconReplyPrivate, IconTrash } from '../icons'
 import { LazyEmojiPicker } from './LazyEmojiPicker'
 
 export function MessageActionBar({
@@ -21,6 +21,7 @@ export function MessageActionBar({
   onToggleFavorite,
   onViewReads,
   onReplyPrivate,
+  onSelectMessage,
 }: {
   pinned: boolean
   onPin: (pinned: boolean) => void
@@ -38,6 +39,7 @@ export function MessageActionBar({
   onToggleFavorite?: () => void
   onViewReads?: () => void
   onReplyPrivate?: () => void
+  onSelectMessage?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -150,7 +152,7 @@ export function MessageActionBar({
     }
   }, [moreOpen])
 
-  const hasMoreOptions = Boolean(onViewReads || onReplyPrivate || onToggleFavorite || onCopy || onDelete)
+  const hasMoreOptions = Boolean(onViewReads || onReplyPrivate || onToggleFavorite || onCopy || onSelectMessage || onDelete)
 
   return (
     <div className="message-actions" ref={ref}>
@@ -351,6 +353,23 @@ export function MessageActionBar({
                   <IconCopy size={16} />
                 </span>
                 <span>Copiar mensagem</span>
+              </button>
+            )}
+            {onSelectMessage && (
+              <button
+                type="button"
+                className="message-more-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onPin(false)
+                  onSelectMessage()
+                }}
+              >
+                <span className="message-more-menu-icon">
+                  <IconCheckSquare size={16} />
+                </span>
+                <span>Selecionar mensagem</span>
               </button>
             )}
             {onDelete && (
