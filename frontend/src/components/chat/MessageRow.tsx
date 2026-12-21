@@ -27,6 +27,9 @@ export interface MessageRowProps {
   onQuote: (msg: Message) => void
   onCopy?: (msg: Message) => void
   onForward: (msg: Message) => void
+  selectionMode: boolean
+  forwardSelected: boolean
+  onToggleForward: (msg: Message) => void
   onReaction: (msg: Message, emoji: string) => void
   onRespond?: (msg: Message) => void
   actionPinned: boolean
@@ -67,6 +70,9 @@ function MessageRowComponent({
   onQuote,
   onCopy,
   onForward,
+  selectionMode,
+  forwardSelected,
+  onToggleForward,
   onReaction,
   onRespond,
   actionPinned,
@@ -88,6 +94,7 @@ function MessageRowComponent({
   onOpenMedia,
 }: MessageRowProps) {
   const deleted = !!msg.deletedAt
+  const canForward = !deleted && canWrite && msg.messageType !== 'SYSTEM'
   const messageAttachments = msg.attachments ?? (msg.attachment ? [msg.attachment] : [])
   const hasAttachments = messageAttachments.length > 0
   // Renderiza as marcações em um único elemento para poder posicioná-las antes do
@@ -140,6 +147,7 @@ function MessageRowComponent({
   const longPressTimer = useRef<number | null>(null)
   const longPressStart = useRef<{ x: number; y: number } | null>(null)
   const longPressTriggered = useRef(false)
+  const suppressBodyClick = useRef(false)
   const longPressChip = useRef<string | null>(null)
   // Último tipo de ponteiro usado na linha. O onContextMenu não expõe pointerType,
   // então o gesto equivalente no celular precisa ser reconstruído a partir daqui.
@@ -167,7 +175,9 @@ function MessageRowComponent({
 
   const beginLongPress = (event: ReactPointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    suppressBodyClick.current = false
     lastPointerType.current = event.pointerType
+    if (selectionMode) return
     // No celular o texto do balão não é selecionável (ver .message-content no
     // index.css), então segurar sobre ele abre a barra de ações como em qualquer
     // outro ponto da mensagem. No desktop mouse o atalho continua valendo para o
@@ -185,6 +195,7 @@ function MessageRowComponent({
     if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current)
     longPressTimer.current = window.setTimeout(() => {
       longPressTriggered.current = true
+      suppressBodyClick.current = true
       // Segurar sobre uma reação lista quem reagiu, em vez de alternar a minha.
       const chip = longPressChip.current
       if (chip) {
@@ -228,14 +239,24 @@ function MessageRowComponent({
   }, [longPressed])
 
   const handleShowProfile = (event?: ReactMouseEvent) => {
+    if (selectionMode) return
     if (msg.userId) onShowProfile(msg.userId, event)
+  }
+
+  const handleSelectionRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof Element) || !event.currentTarget.contains(target) || suppressBodyClick.current) return
+    if (target.closest('.message-forward-check')) return
+    event.preventDefault()
+    event.stopPropagation()
+    onToggleForward(msg)
   }
 
   // Agrupa a minha reação no mesmo emoji de quem já reagiu; um segundo toque
   // no mesmo emoji remove a minha. O servidor alterna conforme o registro
   // existente, então basta chamar o mesmo endpoint nos dois casos.
   const toggleMyReaction = (emoji: string) => {
-    if (longPressTriggered.current || !canWrite) return
+    if (selectionMode || longPressTriggered.current || !canWrite) return
     onReaction(msg, emoji)
   }
 
@@ -269,6 +290,7 @@ function MessageRowComponent({
         if (event.pointerType === 'mouse' || event.pointerType === 'pen') setMouseHovered(false)
       }}
       onContextMenu={(e) => {
+        if (selectionMode) return
         const target = e.target as HTMLElement | null
         const chip = reactionChipEmoji(e.target)
         if (chip) {
@@ -286,8 +308,19 @@ function MessageRowComponent({
           setLongPressed(true)
         }
       }}
-      className={`message ${isMine ? 'mine' : ''} ${deleted ? 'deleted' : ''} ${actionPinned ? 'action-pinned' : ''} ${actionDismissed ? 'action-dismissed' : ''} ${mouseHovered ? 'mouse-hovered' : ''} ${longPressed ? 'long-pressed' : ''} ${highlighted ? 'message-highlighted' : ''}`}
+      onClickCapture={canForward && selectionMode ? handleSelectionRowClick : undefined}
+      className={`message ${isMine ? 'mine' : ''} ${deleted ? 'deleted' : ''} ${actionPinned ? 'action-pinned' : ''} ${actionDismissed ? 'action-dismissed' : ''} ${mouseHovered ? 'mouse-hovered' : ''} ${longPressed ? 'long-pressed' : ''} ${highlighted ? 'message-highlighted' : ''} ${canForward && selectionMode ? 'selection-mode' : ''} ${canForward && forwardSelected ? 'forward-selected' : ''}`}
     >
+      {canForward && selectionMode && (
+        <label className="message-forward-check">
+          <input
+            type="checkbox"
+            checked={forwardSelected}
+            aria-label={`Selecionar para encaminhar mensagem de ${msg.username || 'usuário'} às ${formatTime(msg.createdAt)}`}
+            onChange={() => onToggleForward(msg)}
+          />
+        </label>
+      )}
       {!deleted && (
         <button
           type="button"
@@ -320,8 +353,12 @@ function MessageRowComponent({
             <button
               type="button"
               className={`message-read-state ${msg.readBy?.length ? 'read' : 'unread'}`}
-              onPointerUp={onActivatePointerUp(() => onShowReads(msg.id))}
-              onClick={onActivateClick(() => onShowReads(msg.id))}
+              onPointerUp={onActivatePointerUp(() => {
+                if (!selectionMode) onShowReads(msg.id)
+              })}
+              onClick={onActivateClick(() => {
+                if (!selectionMode) onShowReads(msg.id)
+              })}
             >
               {msg.readBy?.length ? `✓✓ ${msg.readBy.length}` : '✓'}
             </button>
@@ -361,7 +398,7 @@ function MessageRowComponent({
             </span>
           )}
         </div>
-        {!deleted && canWrite && (
+        {canForward && !selectionMode && (
           <MessageActionBar
             pinned={actionPinned}
             onPin={(pinned) => onPinAction(msg.id, pinned)}
@@ -369,6 +406,7 @@ function MessageRowComponent({
             onCopy={onCopy ? () => onCopy(msg) : undefined}
             onDelete={isMine ? () => onDelete(msg) : undefined}
             onForward={() => onForward(msg)}
+            onSelectMessage={() => onForward(msg)}
             onEdit={
               isMine && !msg.forwardedFromUsername && !msg.poll && (!!msg.content || hasAttachments)
                 ? () => onEdit(msg)
@@ -398,7 +436,9 @@ function MessageRowComponent({
               <button
                 type="button"
                 className="quoted-message"
-                onClick={() => onJumpToQuoted(msg.quotedMessage!.id, msg.quotedMessage?.originRoomId)}
+                onClick={() => {
+                  if (!selectionMode) onJumpToQuoted(msg.quotedMessage!.id, msg.quotedMessage?.originRoomId)
+                }}
               >
                 <div className="quoted-message-header">
                   <strong>{msg.quotedMessage.username}</strong>
@@ -415,10 +455,10 @@ function MessageRowComponent({
                 msg={{ ...msg, attachment }}
                 authorAvatarPath={authorAvatarPath}
                 transcriptionEnabled={transcriptionEnabled}
-                onOpenMedia={onOpenMedia}
+                onOpenMedia={selectionMode ? undefined : onOpenMedia}
               />
             ))}
-            {msg.poll && <PollCard poll={msg.poll} disabled={!canWrite} onVote={(optionId) => onVotePoll(msg, optionId)} />}
+            {msg.poll && <PollCard poll={msg.poll} disabled={!canWrite || selectionMode} onVote={(optionId) => onVotePoll(msg, optionId)} />}
             {!msg.poll && msg.content && (
               <div className="message-content">{renderMessageContent(msg.content, currentUsername, validMentionUsernames)}</div>
             )}
@@ -465,7 +505,7 @@ function MessageRowComponent({
             )}
           </>
         )}
-        {isMine && canWrite && !deleted && msg.messageType !== 'SYSTEM' && (
+        {isMine && canWrite && !deleted && msg.messageType !== 'SYSTEM' && !selectionMode && (
           <button className="message-delete" onClick={() => onDelete(msg)} title="Excluir mensagem">
             Excluir
           </button>

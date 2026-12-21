@@ -10,6 +10,7 @@ deploy/.env*
 node_modules/
 target/
 dist/
+/frontend/test-results/
 *.log
 .DS_Store
 # Dados locais e migrações sensíveis (Zero PII Leakage)
